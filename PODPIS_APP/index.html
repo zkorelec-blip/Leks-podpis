@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="sl">
+<head>
+<meta charset="utf-8">
+<!-- Varnost: stran ne sme nikamor pošiljati podatkov (connect-src 'none', form-action 'none'). -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'none'; form-action 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="LEKS podpis">
+<meta name="theme-color" content="#FFCC00">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="ikona-180.png">
+<title>LEKS podpis</title>
+<style>
+  :root { --rumena:#FFCC00; --temna:#1F2328; --siva:#6B7280; --crta:#D1D5DB; --zelena:#15803D; --rdeca:#B91C1C; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; font-family:-apple-system, "Helvetica Neue", Arial, sans-serif; color:var(--temna); background:#F3F4F6;
+         padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  header { background:var(--rumena); padding:14px 18px; font-weight:800; font-size:20px; letter-spacing:.02em; }
+  header small { display:block; font-weight:500; font-size:12px; opacity:.75; }
+  main { padding:14px; max-width:720px; margin:0 auto; }
+  .korak { background:#fff; border:1px solid var(--crta); border-radius:12px; padding:14px; margin-bottom:12px; }
+  .korak h2 { margin:0 0 10px; font-size:13px; letter-spacing:.1em; text-transform:uppercase; color:var(--siva); }
+  .korak h2::before { content:"■ "; color:var(--rumena); }
+  .gumb { display:block; width:100%; border:0; border-radius:10px; padding:16px; font-size:18px; font-weight:700;
+          background:var(--temna); color:#fff; text-align:center; }
+  .gumb.rumen { background:var(--rumena); color:var(--temna); }
+  .gumb.svetel { background:#E5E7EB; color:var(--temna); font-size:15px; padding:10px; }
+  .gumb:disabled { opacity:.35; }
+  input[type=file] { display:none; }
+  input[type=text] { width:100%; font-size:18px; padding:12px; border:1px solid var(--crta); border-radius:10px; }
+  .info { font-size:14px; margin-top:10px; line-height:1.45; }
+  .info b { font-size:16px; }
+  .napaka { color:var(--rdeca); font-weight:600; }
+  .ok { color:var(--zelena); font-weight:600; }
+  #platno { width:100%; aspect-ratio: 75 / 26; background:#fff; border:2px dashed var(--crta); border-radius:10px;
+            touch-action:none; display:block; }
+  .vrstica { display:flex; gap:8px; margin-top:8px; }
+  .vrstica > * { flex:1; }
+  #predogled { width:100%; border:1px solid var(--crta); border-radius:6px; margin-top:10px; }
+  .skrito { display:none !important; }
+  footer { text-align:center; font-size:12px; color:var(--siva); padding:8px 0 20px; }
+</style>
+</head>
+<body>
+<header>LEKS podpis<small>Podpis zapisnika – deluje brez interneta, podatki ostanejo na telefonu</small></header>
+<main>
+  <section class="korak">
+    <h2>1. Zapisnik</h2>
+    <label class="gumb rumen" for="datoteka">Izberi zapisnik (PDF)</label>
+    <input id="datoteka" type="file" accept="application/pdf,.pdf">
+    <div id="o-datoteki" class="info"></div>
+  </section>
+
+  <section class="korak" id="k2">
+    <h2>2. Ime stranke (tiskano)</h2>
+    <input id="ime" type="text" autocomplete="off" autocapitalize="words" placeholder="Ime in priimek / funkcija">
+  </section>
+
+  <section class="korak" id="k3">
+    <h2>3. Podpis stranke</h2>
+    <canvas id="platno"></canvas>
+    <div class="vrstica"><button class="gumb svetel" id="pobrisi" type="button">Pobriši podpis</button></div>
+  </section>
+
+  <section class="korak">
+    <button class="gumb" id="podpisi" type="button" disabled>Podpiši zapisnik</button>
+    <div id="rezultat" class="info"></div>
+    <img id="predogled" class="skrito" alt="Predogled podpisa">
+    <div class="vrstica"><button class="gumb rumen skrito" id="poslji" type="button">Pošlji / shrani PDF</button></div>
+  </section>
+</main>
+<footer>LEKS d.o.o. · različica 1 · brez povezave z internetom</footer>
+
+<script src="podpis-pdf.js" charset="utf-8"></script>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let pdfBytes = null, pdfIme = "", podatki = null, podpisan = null, potez = 0;
+
+// ---------- 1. izbira PDF ----------
+$("datoteka").addEventListener("change", async (e) => {
+  const f = e.target.files[0];
+  ponastaviRezultat();
+  if (!f) return;
+  try {
+    pdfBytes = new Uint8Array(await f.arrayBuffer());
+    pdfIme = f.name;
+    podatki = preberiPdf(pdfBytes);
+    const opozorila = [];
+    if (!podatki.leks) opozorila.push("PDF nima oznake LEKS zapisnika – podpis bo vstavljen na privzeto mesto oblike B.");
+    if (podatki.strani.length !== 1) throw new Error("Zapisnik mora imeti natanko eno stran.");
+    $("o-datoteki").innerHTML = "<b>" + esc(f.name) + "</b>" +
+      (podatki.nalog ? "<br>Delovni nalog: <b>" + esc(podatki.nalog) + "</b>" : "") +
+      (opozorila.length ? "<br><span class='napaka'>" + opozorila.map(esc).join("<br>") + "</span>" : "<br><span class='ok'>Zapisnik prepoznan.</span>");
+    if (podatki.ime && !$("ime").value) $("ime").value = podatki.ime;
+  } catch (err) {
+    pdfBytes = null; podatki = null;
+    $("o-datoteki").innerHTML = "<span class='napaka'>" + esc(err.message) + "</span>";
+  }
+  osveziGumb();
+});
+
+// ---------- 3. podpisna ploskev ----------
+const platno = $("platno"), ctx = platno.getContext("2d");
+function velikostPlatna() {
+  const r = platno.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  const staro = potez ? ctx.getImageData(0, 0, platno.width, platno.height) : null;
+  platno.width = Math.round(r.width * dpr); platno.height = Math.round(r.height * dpr);
+  ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.strokeStyle = "#0B1F4D";
+  ctx.lineWidth = 2.6 * dpr;
+  if (staro) ctx.putImageData(staro, 0, 0);
+}
+let risem = false, zadnja = null;
+function tocka(e) { const r = platno.getBoundingClientRect(); return { x: (e.clientX - r.left) * platno.width / r.width, y: (e.clientY - r.top) * platno.height / r.height }; }
+platno.addEventListener("pointerdown", (e) => { risem = true; zadnja = tocka(e); platno.setPointerCapture(e.pointerId);
+  ctx.beginPath(); ctx.arc(zadnja.x, zadnja.y, ctx.lineWidth / 2, 0, Math.PI * 2); ctx.fillStyle = ctx.strokeStyle; ctx.fill(); });
+platno.addEventListener("pointermove", (e) => {
+  if (!risem) return;
+  const t = tocka(e), sred = { x: (zadnja.x + t.x) / 2, y: (zadnja.y + t.y) / 2 };
+  ctx.beginPath(); ctx.moveTo(zadnja.x, zadnja.y); ctx.quadraticCurveTo(zadnja.x, zadnja.y, sred.x, sred.y); ctx.lineTo(t.x, t.y); ctx.stroke();
+  zadnja = t;
+});
+const konec = () => { if (risem) { risem = false; potez++; ponastaviRezultat(); osveziGumb(); } };
+platno.addEventListener("pointerup", konec); platno.addEventListener("pointercancel", konec);
+$("pobrisi").addEventListener("click", () => { ctx.clearRect(0, 0, platno.width, platno.height); potez = 0; ponastaviRezultat(); osveziGumb(); });
+$("ime").addEventListener("input", () => { ponastaviRezultat(); osveziGumb(); });
+window.addEventListener("resize", velikostPlatna);
+velikostPlatna();
+
+function osveziGumb() { $("podpisi").disabled = !(pdfBytes && potez > 0 && $("ime").value.trim()); }
+function ponastaviRezultat() { podpisan = null; $("poslji").classList.add("skrito"); $("predogled").classList.add("skrito"); $("rezultat").textContent = ""; }
+
+// ---------- 4. sestavi sliko podpisa in jo vpiši v PDF ----------
+$("podpisi").addEventListener("click", () => {
+  try {
+    const polje = podatki.podpis || LEKS_PODPIS_PRIVZETO;
+    const ime = $("ime").value.trim();
+    const slika = slikaPodpisa(platno, polje, ime, casPodpisa());
+    const out = podpisiPdf(pdfBytes, vJpeg(slika), slika.width, slika.height, polje);
+    const novoIme = pdfIme.replace(/\.pdf$/i, "") + "_podpisan.pdf";
+    podpisan = new File([out], novoIme, { type: "application/pdf" });
+    $("predogled").src = slika.toDataURL("image/png");
+    $("predogled").classList.remove("skrito");
+    $("rezultat").innerHTML = "<span class='ok'>Podpisano.</span> " + esc(novoIme);
+    $("poslji").classList.remove("skrito");
+  } catch (err) {
+    $("rezultat").innerHTML = "<span class='napaka'>" + esc(err.message) + "</span>";
+  }
+});
+
+$("poslji").addEventListener("click", async () => {
+  if (!podpisan) return;
+  if (navigator.canShare && navigator.canShare({ files: [podpisan] })) {
+    try { await navigator.share({ files: [podpisan], title: podpisan.name }); } catch (e) { /* preklicano */ }
+  } else {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(podpisan); a.download = podpisan.name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  }
+});
+
+function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+
+if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js");
+</script>
+</body>
+</html>

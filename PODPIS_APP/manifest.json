@@ -1,0 +1,15 @@
+{
+  "name": "LEKS podpis",
+  "short_name": "LEKS podpis",
+  "description": "Podpis zapisnika stranke – brez interneta",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#F3F4F6",
+  "theme_color": "#FFCC00",
+  "lang": "sl",
+  "icons": [
+    { "src": "ikona-180.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "ikona-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
